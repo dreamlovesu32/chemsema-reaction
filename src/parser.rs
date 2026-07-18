@@ -1,6 +1,6 @@
 use crate::model::{
-    ArrowDraft, ImportWarning, MoleculeDraft, PageInfo, ReactionImportBundle, SourceInfo,
-    TextDraft, IMPORT_SCHEMA,
+    ArrowDraft, ImportWarning, MoleculeDraft, PageInfo, ReactionDraft, ReactionImportBatch,
+    ReactionImportBundle, SourceInfo, TextDraft, IMPORT_BATCH_SCHEMA, IMPORT_SCHEMA,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use chemcore_engine::{
@@ -10,7 +10,61 @@ use serde_json::{to_value, Value};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::fs;
+use std::io::{Cursor, Read};
 use std::path::Path;
+use zip::ZipArchive;
+
+pub fn parse_batch_path(path: &Path) -> Result<ReactionImportBatch> {
+    let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let sha256 = format!("{:x}", Sha256::digest(&bytes));
+    let extension = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let mut batch_warnings = Vec::new();
+    let pages = if extension == "pptx" {
+        let embedded = extract_pptx_cdx(&bytes)?;
+        if embedded.is_empty() {
+            batch_warnings.push(ImportWarning {
+                code: "NO_CHEMDRAW_EMBEDDINGS".to_string(),
+                message: "The PPTX contains no readable ChemDraw OLE embeddings.".to_string(),
+                object_id: None,
+                node_id: None,
+            });
+        }
+        embedded
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, cdx))| {
+                let document =
+                    parse_cdx_document(&cdx, Some(&name)).map_err(|error| anyhow!(error))?;
+                build_bundle(
+                    &document,
+                    format!("{}#{}", path.display(), name),
+                    "cdx".to_string(),
+                    format!("{:x}", Sha256::digest(&cdx)),
+                )
+                .with_context(|| format!("failed to parse PPTX embedding {} ({})", index + 1, name))
+            })
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        vec![parse_path(path)?]
+    };
+    Ok(ReactionImportBatch {
+        schema: IMPORT_BATCH_SCHEMA.to_string(),
+        source_path: path.display().to_string(),
+        source_format: if extension == "pptx" {
+            "pptx"
+        } else {
+            input_format(path)?
+        }
+        .to_string(),
+        sha256,
+        pages,
+        warnings: batch_warnings,
+    })
+}
 
 pub fn parse_path(path: &Path) -> Result<ReactionImportBundle> {
     let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
@@ -139,6 +193,7 @@ pub fn build_bundle(
         });
     }
 
+    let reactions = infer_reactions(&molecules, &texts, &arrows);
     Ok(ReactionImportBundle {
         schema: IMPORT_SCHEMA.to_string(),
         source: SourceInfo {
@@ -155,7 +210,7 @@ pub fn build_bundle(
         molecules,
         texts,
         arrows,
-        reactions: Vec::new(),
+        reactions,
         warnings,
     })
 }
@@ -168,8 +223,173 @@ fn input_format(path: &Path) -> Result<&'static str> {
     {
         Some(extension) if extension == "cdx" => Ok("cdx"),
         Some(extension) if extension == "ccjs" || extension == "json" => Ok("ccjs"),
-        _ => bail!("unsupported input format; expected .cdx or .ccjs"),
+        _ => bail!("unsupported input format; expected .pptx, .cdx, or .ccjs"),
     }
+}
+
+fn extract_pptx_cdx(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).context("invalid PPTX ZIP container")?;
+    let mut names = (0..archive.len())
+        .filter_map(|index| {
+            archive
+                .by_index(index)
+                .ok()
+                .map(|entry| entry.name().to_string())
+        })
+        .filter(|name| name.starts_with("ppt/embeddings/") && name.ends_with(".bin"))
+        .collect::<Vec<_>>();
+    names.sort_by_key(|name| natural_key(name));
+    let mut output = Vec::new();
+    for name in names {
+        let mut ole_bytes = Vec::new();
+        archive.by_name(&name)?.read_to_end(&mut ole_bytes)?;
+        if let Some(cdx) = read_best_ole_stream(&ole_bytes)? {
+            output.push((
+                Path::new(&name)
+                    .file_stem()
+                    .and_then(OsStr::to_str)
+                    .unwrap_or("embedding")
+                    .to_string(),
+                cdx,
+            ));
+        }
+    }
+    Ok(output)
+}
+
+fn read_best_ole_stream(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    let mut compound = match cfb::CompoundFile::open(Cursor::new(bytes)) {
+        Ok(value) => value,
+        Err(_) => return Ok(None),
+    };
+    let streams = compound
+        .walk()
+        .filter(|entry| entry.is_stream())
+        .map(|entry| entry.path().to_path_buf())
+        .collect::<Vec<_>>();
+    for preferred in ["CONTENTS", "OlePres000", "OlePres001", "Package"] {
+        if let Some(path) = streams
+            .iter()
+            .find(|path| path.file_name().and_then(OsStr::to_str) == Some(preferred))
+        {
+            let mut data = Vec::new();
+            compound.open_stream(path)?.read_to_end(&mut data)?;
+            if !data.is_empty() {
+                return Ok(Some(data));
+            }
+        }
+    }
+    let mut candidates = Vec::new();
+    for path in streams {
+        let mut data = Vec::new();
+        if compound
+            .open_stream(&path)
+            .and_then(|mut stream| stream.read_to_end(&mut data))
+            .is_ok()
+            && data.starts_with(b"VjCD")
+        {
+            candidates.push(data);
+        }
+    }
+    candidates.sort_by_key(Vec::len);
+    Ok(candidates.pop())
+}
+
+fn natural_key(value: &str) -> Vec<NaturalPart> {
+    let mut output = Vec::new();
+    let mut current = String::new();
+    let mut digits = None;
+    for character in value.chars() {
+        let is_digit = character.is_ascii_digit();
+        if digits.is_some_and(|state| state != is_digit) {
+            output.push(if digits == Some(true) {
+                NaturalPart::Number(current.parse().unwrap_or(0))
+            } else {
+                NaturalPart::Text(current.to_ascii_lowercase())
+            });
+            current.clear();
+        }
+        digits = Some(is_digit);
+        current.push(character);
+    }
+    if !current.is_empty() {
+        output.push(if digits == Some(true) {
+            NaturalPart::Number(current.parse().unwrap_or(0))
+        } else {
+            NaturalPart::Text(current.to_ascii_lowercase())
+        });
+    }
+    output
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum NaturalPart {
+    Text(String),
+    Number(u64),
+}
+
+fn infer_reactions(
+    molecules: &[MoleculeDraft],
+    texts: &[TextDraft],
+    arrows: &[ArrowDraft],
+) -> Vec<ReactionDraft> {
+    arrows
+        .iter()
+        .enumerate()
+        .filter_map(|(index, arrow)| {
+            let bounds = arrow.bounds?;
+            let center = [(bounds[0] + bounds[2]) * 0.5, (bounds[1] + bounds[3]) * 0.5];
+            let span = (bounds[2] - bounds[0]).abs().max(20.0);
+            let vertical = (bounds[3] - bounds[1]).abs() > span;
+            let mut reactants = Vec::new();
+            let mut products = Vec::new();
+            let mut reagents = Vec::new();
+            for molecule in molecules {
+                let Some(point) = molecule.center else {
+                    continue;
+                };
+                if vertical {
+                    if point[1] < bounds[1] {
+                        reactants.push(molecule.object_id.clone());
+                    } else if point[1] > bounds[3] {
+                        products.push(molecule.object_id.clone());
+                    } else {
+                        reagents.push(molecule.object_id.clone());
+                    }
+                } else if point[0] < bounds[0] {
+                    reactants.push(molecule.object_id.clone());
+                } else if point[0] > bounds[2] {
+                    products.push(molecule.object_id.clone());
+                } else if (point[1] - center[1]).abs() <= span {
+                    reagents.push(molecule.object_id.clone());
+                }
+            }
+            let condition_text_ids = texts
+                .iter()
+                .filter_map(|text| {
+                    let b = text.bounds?;
+                    let p = [(b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5];
+                    ((!vertical
+                        && p[0] >= bounds[0] - span * 0.25
+                        && p[0] <= bounds[2] + span * 0.25
+                        && (p[1] - center[1]).abs() <= span)
+                        || (vertical
+                            && p[1] >= bounds[1] - span * 0.25
+                            && p[1] <= bounds[3] + span * 0.25
+                            && (p[0] - center[0]).abs() <= span))
+                        .then(|| text.object_id.clone())
+                })
+                .collect();
+            Some(ReactionDraft {
+                id: format!("reaction_{:03}", index + 1),
+                arrow_object_id: arrow.object_id.clone(),
+                reactant_molecule_ids: reactants,
+                product_molecule_ids: products,
+                reagent_molecule_ids: reagents,
+                condition_text_ids,
+            })
+        })
+        .collect()
 }
 
 fn molecule_molblock(document: &ChemcoreDocument, object: &SceneObject) -> Result<String> {
@@ -186,13 +406,27 @@ fn molecule_molblock(document: &ChemcoreDocument, object: &SceneObject) -> Resul
 }
 
 fn is_arrow(object: &SceneObject) -> bool {
+    let marker = |key: &str| {
+        object
+            .payload
+            .extra
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|value| {
+                !matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "" | "none" | "0" | "false"
+                )
+            })
+    };
+    if object.payload.extra.contains_key("head") || object.payload.extra.contains_key("tail") {
+        return marker("head") || marker("tail");
+    }
     object
         .meta
         .pointer("/import/cdxml/kind")
         .and_then(Value::as_str)
         == Some("arrow")
-        || object.payload.extra.contains_key("arrowHead")
-        || object.payload.extra.contains_key("arrowTail")
 }
 
 fn object_bounds(object: &SceneObject, fallback: Option<[f64; 4]>) -> Option<[f64; 4]> {

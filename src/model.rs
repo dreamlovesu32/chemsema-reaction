@@ -3,6 +3,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const IMPORT_SCHEMA: &str = "chemrecords.reaction-import.v1";
+pub const IMPORT_BATCH_SCHEMA: &str = "chemrecords.reaction-import-batch.v1";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionImportBatch {
+    pub schema: String,
+    pub source_path: String,
+    pub source_format: String,
+    pub sha256: String,
+    pub pages: Vec<ReactionImportBundle>,
+    pub warnings: Vec<ImportWarning>,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
