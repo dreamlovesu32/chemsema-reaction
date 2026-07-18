@@ -108,34 +108,63 @@ pub fn split_conditions(value: &str) -> Vec<String> {
 }
 
 pub fn extract_loading_tokens(value: &str) -> Vec<LoadingToken> {
-    let parenthetical = Regex::new(
-        r"(?i)([^,;\n\x{ff0c}\x{ff1b}]+?)\s*[\(\x{ff08}]\s*([^\)\x{ff09}]+)\s*[\)\x{ff09}]",
-    )
-    .unwrap();
     let loading = Regex::new(
         r"(?i)([0-9]+(?:\.[0-9]+)?)\s*(mol\s*%|%\s*mmol|%|equiv|eq|ml|ul|\x{00b5}l|\x{03bc}l|mmol)",
     )
     .unwrap();
-    parenthetical
-        .captures_iter(value)
-        .filter_map(|capture| {
-            let name = capture
-                .get(1)?
-                .as_str()
-                .trim_matches(|c: char| c.is_whitespace() || ",;:\u{ff0c}\u{3001}".contains(c))
-                .trim();
-            let inside = capture.get(2)?.as_str().trim().to_string();
-            let matched = loading.captures_iter(&inside).last()?;
-            let value = matched.get(1)?.as_str().parse().ok()?;
-            let unit = canonical_unit(matched.get(2)?.as_str());
-            (!name.is_empty()).then(|| LoadingToken {
-                name: name.to_string(),
-                inside,
-                value,
-                unit,
-            })
-        })
-        .collect()
+    let normalized = normalize(value);
+    let mut output = Vec::new();
+    let mut depth = 0usize;
+    let mut top_level_open = None;
+    let mut segment_start = 0usize;
+    for (index, character) in normalized.char_indices() {
+        match character {
+            '(' => {
+                if depth == 0 {
+                    top_level_open = Some(index);
+                }
+                depth += 1;
+            }
+            ')' if depth > 0 => {
+                depth -= 1;
+                if depth != 0 {
+                    continue;
+                }
+                let Some(open) = top_level_open.take() else {
+                    continue;
+                };
+                let inside = normalized[open + 1..index].trim();
+                let Some(matched) = loading.captures_iter(inside).last() else {
+                    continue;
+                };
+                let name = normalized[segment_start..open]
+                    .trim_matches(|c: char| {
+                        c.is_whitespace() || ",;:\u{ff0c}\u{ff1b}\u{3001}".contains(c)
+                    })
+                    .trim();
+                let Some(value) = matched
+                    .get(1)
+                    .and_then(|capture| capture.as_str().parse().ok())
+                else {
+                    continue;
+                };
+                let Some(unit) = matched.get(2) else {
+                    continue;
+                };
+                if !name.is_empty() {
+                    output.push(LoadingToken {
+                        name: name.to_string(),
+                        inside: inside.to_string(),
+                        value,
+                        unit: canonical_unit(unit.as_str()),
+                    });
+                    segment_start = index + character.len_utf8();
+                }
+            }
+            _ => {}
+        }
+    }
+    output
 }
 
 pub fn parse_loading_cell(value: &str) -> Option<(String, f64, String)> {
@@ -322,6 +351,20 @@ mod tests {
         assert_eq!(parse_temperature("-20 \u{00b0}C", true).0, Some(-20.0));
         assert_eq!(canonical_unit("% mmol"), "mol%");
         assert_eq!(loading_to_amount(20.0, "% mmol", 0.1), Some(0.02));
+    }
+
+    #[test]
+    fn loading_parser_preserves_nested_parentheses_in_chemical_names() {
+        let tokens =
+            extract_loading_tokens("Cu(CH3CN)4PF6 (5 mol%), ArB(OH)2 (1 equiv), ligand (6 mol%)");
+        assert_eq!(tokens.len(), 3);
+        assert_eq!(tokens[0].name, "Cu(CH3CN)4PF6");
+        assert_eq!(tokens[0].value, 5.0);
+        assert_eq!(tokens[0].unit, "mol%");
+        assert_eq!(tokens[1].name, "ArB(OH)2");
+        assert_eq!(tokens[1].value, 1.0);
+        assert_eq!(tokens[1].unit, "equiv");
+        assert_eq!(tokens[2].name, "ligand");
     }
 
     #[test]

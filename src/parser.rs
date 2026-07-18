@@ -53,6 +53,19 @@ pub fn parse_batch_path(path: &Path) -> Result<ReactionImportBatch> {
     } else {
         vec![parse_path(path)?]
     };
+    let page_count = pages.len();
+    pages.retain(|page| {
+        !page.molecules.is_empty() || !page.texts.is_empty() || !page.arrows.is_empty()
+    });
+    let skipped = page_count - pages.len();
+    if skipped > 0 {
+        batch_warnings.push(ImportWarning {
+            code: "EMPTY_CHEMDRAW_EMBEDDING_SKIPPED".to_string(),
+            message: format!("Skipped {skipped} empty ChemDraw embedding(s)."),
+            object_id: None,
+            node_id: None,
+        });
+    }
     for index in 1..pages.len() {
         let previous = pages[index - 1].clone();
         apply_carryover_page(&mut pages[index], &previous);

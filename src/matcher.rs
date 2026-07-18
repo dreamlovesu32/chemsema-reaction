@@ -64,10 +64,35 @@ pub fn apply_carryover_page(bundle: &mut ReactionImportBundle, previous: &Reacti
         .filter_map(|index| bundle.texts.get(index).map(|text| text.object_id.clone()))
         .collect::<HashSet<_>>();
     let context = assign_molecule_labels(bundle, &used_ids);
+    let Some(mut template) = previous
+        .records
+        .iter()
+        .find(|record| {
+            record.components.iter().any(|component| {
+                is_screening_role(component.role.as_deref())
+                    && component.chemical.object_id.is_some()
+            })
+        })
+        .or_else(|| previous.records.first())
+        .cloned()
+    else {
+        return;
+    };
+    if let Some(component) = template
+        .components
+        .iter_mut()
+        .find(|component| is_screening_role(component.role.as_deref()))
+    {
+        let role = component
+            .role
+            .clone()
+            .unwrap_or_else(|| "ligand".to_string());
+        component.chemical = token_ref(&role, Some(&role), None);
+    }
     let mut records = screening_entry_records(
         bundle,
         &context,
-        previous.records[0].clone(),
+        template,
         "matcher3_carryover",
         &HashSet::new(),
     );
@@ -79,10 +104,68 @@ pub fn apply_carryover_page(bundle: &mut ReactionImportBundle, previous: &Reacti
     if !records.is_empty() {
         bundle.matcher = Some("matcher3_carryover".to_string());
         bundle.records = records;
-        bundle
-            .warnings
-            .retain(|warning| warning.code != "NO_REACTION_RECORDS");
+        bundle.warnings.retain(|warning| {
+            !matches!(
+                warning.code.as_str(),
+                "NO_REACTION_ARROW" | "NO_REACTION_RECORDS"
+            )
+        });
     }
+}
+
+fn is_screening_role(role: Option<&str>) -> bool {
+    matches!(
+        role,
+        Some("ligand" | "nucleophile" | "catalyst" | "additive")
+    )
+}
+
+fn text_below_molecule_score(
+    molecule: &MoleculeDraft,
+    text: &crate::model::TextDraft,
+) -> Option<(f64, f64)> {
+    let [mx, my] = molecule.center?;
+    let [tx, ty] = text_center(text)?;
+    if ty <= my {
+        return None;
+    }
+    let horizontal_limit = molecule
+        .bounds
+        .map(|bounds| ((bounds[2] - bounds[0]) * 0.6).max(70.0))
+        .unwrap_or(70.0);
+    let dx = (tx - mx).abs();
+    if dx > horizontal_limit {
+        return None;
+    }
+    let gap = match (molecule.bounds, text.bounds) {
+        (Some(molecule_bounds), Some(text_bounds)) => {
+            (text_bounds[1] - molecule_bounds[3]).max(0.0)
+        }
+        _ => ty - my,
+    };
+    (gap <= 80.0 && ty - my <= 180.0).then_some((gap, dx))
+}
+
+fn text_below_text_score(
+    anchor: &crate::model::TextDraft,
+    candidate: &crate::model::TextDraft,
+) -> Option<(f64, f64)> {
+    let [ax, ay] = text_center(anchor)?;
+    let [cx, cy] = text_center(candidate)?;
+    if cy < ay {
+        return None;
+    }
+    let dx = (cx - ax).abs();
+    if dx > 70.0 {
+        return None;
+    }
+    let gap = match (anchor.bounds, candidate.bounds) {
+        (Some(anchor_bounds), Some(candidate_bounds)) => {
+            (candidate_bounds[1] - anchor_bounds[3]).max(0.0)
+        }
+        _ => cy - ay,
+    };
+    (gap <= 80.0 && cy - ay <= 180.0).then_some((gap, dx))
 }
 
 fn assign_molecule_labels(
@@ -106,16 +189,15 @@ fn assign_molecule_labels(
             .partial_cmp(&right.1[0])
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    for (molecule, [mx, my]) in candidates {
+    for (molecule, _) in candidates {
         let best = bundle
             .texts
             .iter()
             .filter(|text| remaining_text_ids.contains(&text.object_id))
+            .filter(|text| !has_result_annotation(&text.text))
             .filter_map(|text| {
-                let [x, y] = text_center(text)?;
-                let dy = y - my;
-                (dy > 0.0 && dy <= 90.0 && (x - mx).abs() <= 60.0 && text.text.lines().count() <= 6)
-                    .then_some((dy, (x - mx).abs(), text))
+                let (gap, dx) = text_below_molecule_score(molecule, text)?;
+                (text.text.lines().count() <= 6).then_some((gap, dx, text))
             })
             .min_by(|left, right| {
                 left.0
@@ -290,9 +372,15 @@ fn find_molecule_by_label<'a>(
             .labels
             .get(&molecule.object_id)
             .is_some_and(|label| {
-                label
-                    .lines()
-                    .any(|line| line.split_whitespace().collect::<String>().to_lowercase() == token)
+                label.lines().any(|line| {
+                    let compact = line.split_whitespace().collect::<String>().to_lowercase();
+                    let first = line
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or_default()
+                        .to_lowercase();
+                    compact == token || first == token
+                })
             })
     })
 }
@@ -594,6 +682,47 @@ fn apply_result_cell(
     }
 }
 
+fn chemical_ref_tokens(chemical: &ChemicalRefDraft) -> Vec<String> {
+    [
+        chemical.label.as_deref(),
+        chemical.abbr.as_deref(),
+        chemical.name.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .flat_map(|value| {
+        let compact = value.split_whitespace().collect::<String>().to_lowercase();
+        let first = value
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_lowercase();
+        [compact, first]
+    })
+    .filter(|value| !value.is_empty())
+    .collect()
+}
+
+fn restore_result_targets(results: &mut [ResultDraft], templates: &[ResultDraft]) {
+    for (index, result) in results.iter_mut().enumerate() {
+        let parsed_tokens = chemical_ref_tokens(&result.chemical);
+        let target = if result.is_main {
+            templates.iter().find(|template| template.is_main)
+        } else {
+            templates.iter().find(|template| {
+                !template.is_main
+                    && chemical_ref_tokens(&template.chemical)
+                        .iter()
+                        .any(|token| parsed_tokens.contains(token))
+            })
+        }
+        .or_else(|| templates.get(index));
+        if let Some(target) = target {
+            result.chemical = target.chemical.clone();
+        }
+    }
+}
+
 fn apply_screening_cell(
     record: &mut ReactionRecordDraft,
     bundle: &ReactionImportBundle,
@@ -772,59 +901,71 @@ fn screening_entry_records(
     matcher: &str,
     excluded: &HashSet<String>,
 ) -> Vec<ReactionRecordDraft> {
-    let mut entries = bundle
+    let result_templates = base.results.clone();
+    let screen_role = base
+        .components
+        .iter()
+        .find(|component| is_screening_role(component.role.as_deref()))
+        .and_then(|component| component.role.clone())
+        .unwrap_or_else(|| "ligand".to_string());
+    let label_from_annotation = |value: &str| {
+        let label = value
+            .lines()
+            .map(str::trim)
+            .take_while(|line| !line.is_empty() && !has_result_annotation(line))
+            .collect::<Vec<_>>()
+            .join(" ");
+        (!label.is_empty()).then_some(label)
+    };
+    let mut used_result_text_ids = HashSet::new();
+    let mut entries = Vec::new();
+    for molecule in bundle
         .molecules
         .iter()
         .filter(|molecule| !excluded.contains(&molecule.object_id))
-        .filter_map(|molecule| {
-            let mut label = context
-                .labels
-                .get(&molecule.object_id)
-                .cloned()
-                .unwrap_or_default();
-            if !has_result_annotation(&label) {
-                let [mx, my] = molecule.center?;
-                if let Some(text) = bundle
-                    .texts
-                    .iter()
-                    .filter(|text| {
-                        context.remaining_text_ids.contains(&text.object_id)
-                            && has_result_annotation(&text.text)
-                    })
-                    .filter_map(|text| {
-                        let [x, y] = text_center(text)?;
-                        (y > my && y - my <= 100.0 && (x - mx).abs() <= 70.0).then_some((
-                            y - my,
-                            (x - mx).abs(),
-                            text,
-                        ))
-                    })
-                    .min_by(|left, right| {
-                        left.0
-                            .partial_cmp(&right.0)
+    {
+        let Some((_gap, _dx, result_text)) = bundle
+            .texts
+            .iter()
+            .filter(|text| {
+                context.remaining_text_ids.contains(&text.object_id)
+                    && !used_result_text_ids.contains(&text.object_id)
+                    && has_result_annotation(&text.text)
+            })
+            .filter_map(|text| {
+                let (gap, dx) = text_below_molecule_score(molecule, text)?;
+                Some((gap, dx, text))
+            })
+            .min_by(|left, right| {
+                left.0
+                    .partial_cmp(&right.0)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| {
+                        left.1
+                            .partial_cmp(&right.1)
                             .unwrap_or(std::cmp::Ordering::Equal)
-                            .then_with(|| {
-                                left.1
-                                    .partial_cmp(&right.1)
-                                    .unwrap_or(std::cmp::Ordering::Equal)
-                            })
                     })
-                {
-                    if !label.is_empty() {
-                        label.push('\n');
-                    }
-                    label.push_str(text.2.text.trim());
-                }
-            }
-            has_result_annotation(&label).then_some((
-                Some(molecule),
-                label,
-                molecule.center.unwrap_or([0.0, 0.0]),
-            ))
-        })
-        .collect::<Vec<_>>();
+            })
+        else {
+            continue;
+        };
+        used_result_text_ids.insert(result_text.object_id.clone());
+        let molecule_label = context
+            .labels
+            .get(&molecule.object_id)
+            .filter(|label| !has_result_annotation(label))
+            .cloned()
+            .or_else(|| label_from_annotation(&result_text.text));
+        entries.push((
+            Some(molecule),
+            molecule_label,
+            result_text.text.trim().to_string(),
+            molecule.center.unwrap_or([0.0, 0.0]),
+        ));
+    }
     for text in bundle.texts.iter().filter(|text| {
         context.remaining_text_ids.contains(&text.object_id)
+            && !used_result_text_ids.contains(&text.object_id)
             && text
                 .text
                 .to_lowercase()
@@ -833,21 +974,19 @@ fn screening_entry_records(
                 .contains("noligand")
     }) {
         let center = text_center(text).unwrap_or([0.0, 0.0]);
-        let mut label = text.text.clone();
+        let mut annotation = text.text.clone();
         if let Some((_distance, result)) = bundle
             .texts
             .iter()
             .filter(|candidate| {
                 context.remaining_text_ids.contains(&candidate.object_id)
                     && candidate.object_id != text.object_id
+                    && !used_result_text_ids.contains(&candidate.object_id)
                     && has_result_annotation(&candidate.text)
             })
             .filter_map(|candidate| {
-                let point = text_center(candidate)?;
-                (point[1] >= center[1]
-                    && point[1] - center[1] <= 100.0
-                    && (point[0] - center[0]).abs() <= 70.0)
-                    .then_some((point[1] - center[1], candidate))
+                let (gap, _dx) = text_below_text_score(text, candidate)?;
+                Some((gap, candidate))
             })
             .min_by(|left, right| {
                 left.0
@@ -855,34 +994,35 @@ fn screening_entry_records(
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
         {
-            label.push('\n');
-            label.push_str(result.text.trim());
+            annotation.push('\n');
+            annotation.push_str(result.text.trim());
         }
-        if has_result_annotation(&label) {
-            entries.push((None, label, center));
+        if has_result_annotation(&annotation) {
+            entries.push((None, None, annotation, center));
         }
     }
     entries.sort_by(|left, right| {
-        let lc = left.2;
-        let rc = right.2;
-        lc[1]
-            .partial_cmp(&rc[1])
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| {
-                lc[0]
-                    .partial_cmp(&rc[0])
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+        let lc = left.3;
+        let rc = right.3;
+        if (lc[1] - rc[1]).abs() <= 20.0 {
+            lc[0]
+                .partial_cmp(&rc[0])
+                .unwrap_or(std::cmp::Ordering::Equal)
+        } else {
+            lc[1]
+                .partial_cmp(&rc[1])
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }
     });
     entries
         .into_iter()
         .enumerate()
-        .map(|(index, (molecule, label, _center))| {
+        .map(|(index, (molecule, molecule_label, annotation, _center))| {
             let mut record = base.clone();
             record.matcher = matcher.to_string();
             record.id = format!("{}-record-{:03}", bundle.source.document_id, index + 1);
             record.source_record_index = index + 1;
-            let no_ligand = label
+            let no_ligand = annotation
                 .to_lowercase()
                 .split_whitespace()
                 .collect::<String>()
@@ -909,23 +1049,32 @@ fn screening_entry_records(
                 if let Some(index) = screen_index {
                     record.components.remove(index);
                 }
-            } else if let (Some(index), Some(molecule)) = (screen_index, molecule) {
-                let role = record.components[index].role.clone();
-                record.components[index].chemical =
-                    molecule_ref(molecule, label.lines().next(), role.as_deref());
+            } else if let (Some(component_index), Some(molecule)) = (screen_index, molecule) {
+                let role = record.components[component_index].role.clone();
+                let label = molecule_label
+                    .clone()
+                    .unwrap_or_else(|| format!("{} {}", screen_role, index + 1));
+                record.components[component_index].chemical =
+                    molecule_ref(molecule, Some(&label), role.as_deref());
             } else if let Some(molecule) = molecule {
+                let label = molecule_label
+                    .clone()
+                    .unwrap_or_else(|| format!("{} {}", screen_role, index + 1));
                 append_component(
                     &mut record,
-                    molecule_ref(molecule, label.lines().next(), Some("ligand")),
+                    molecule_ref(molecule, Some(&label), Some(&screen_role)),
                     None,
                     "equiv",
-                    Some("ligand".to_string()),
+                    Some(screen_role.clone()),
                     None,
                     None,
                 );
             }
             record.results.clear();
-            apply_result_cell(&mut record, bundle, context, "result", &label, 0);
+            apply_result_cell(&mut record, bundle, context, "result", &annotation, 0);
+            if !result_templates.is_empty() {
+                restore_result_targets(&mut record.results, &result_templates);
+            }
             record
         })
         .collect()
@@ -934,10 +1083,204 @@ fn screening_entry_records(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{
+        ImportWarning, PageInfo, ReactionImportBundle, SourceInfo, TextDraft, IMPORT_SCHEMA,
+    };
+    use chemcore_engine::MoleculeFragment;
+    use serde_json::Value;
 
     #[test]
     fn yield_parser_supports_trace_and_numeric_values() {
         assert_eq!(parse_yield("trace"), (Some(0.0), Some("trace".to_string())));
         assert_eq!(parse_yield("82 %").0, Some(82.0));
+    }
+
+    fn test_chemical(label: &str, object_id: &str, role: &str) -> ChemicalRefDraft {
+        ChemicalRefDraft {
+            object_id: Some(object_id.to_string()),
+            label: Some(label.to_string()),
+            role: Some(role.to_string()),
+            molblock2d: Some(format!(
+                "{label}\n  ChemCore\n\n  0  0  0  0  0  0            999 V2000\nM  END"
+            )),
+            ..ChemicalRefDraft::default()
+        }
+    }
+
+    fn test_record(id: &str, include_ligand: bool) -> ReactionRecordDraft {
+        let mut components = vec![ComponentDraft {
+            chemical: test_chemical("A 0.1 mmol", "substrate", "substrate"),
+            equiv: Some(1.0),
+            equiv_unit: "equiv".to_string(),
+            role: Some("substrate".to_string()),
+            is_main: true,
+            display_order: 1,
+            amount: Some(0.1),
+            note: None,
+        }];
+        if include_ligand {
+            components.push(ComponentDraft {
+                chemical: test_chemical("L1", "ligand_previous", "ligand"),
+                equiv: Some(6.0),
+                equiv_unit: "mol%".to_string(),
+                role: Some("ligand".to_string()),
+                is_main: false,
+                display_order: 2,
+                amount: Some(0.006),
+                note: None,
+            });
+        }
+        ReactionRecordDraft {
+            schema: RECORD_SCHEMA.to_string(),
+            id: id.to_string(),
+            matcher: "matcher3".to_string(),
+            source_document_id: "previous".to_string(),
+            source_record_index: 1,
+            temperature: Some(60.0),
+            temperature_label: None,
+            atmosphere: "air".to_string(),
+            light_source: None,
+            light_wavelength_nm: None,
+            reaction_time: None,
+            components,
+            results: vec![
+                ResultDraft {
+                    chemical: test_chemical("P", "product", "product"),
+                    is_main: true,
+                    display_order: 1,
+                    yield_percent: Some(10.0),
+                    yield_label: None,
+                    ee: None,
+                },
+                ResultDraft {
+                    chemical: test_chemical("A 0.1 mmol", "substrate", "substrate"),
+                    is_main: false,
+                    display_order: 2,
+                    yield_percent: Some(50.0),
+                    yield_label: None,
+                    ee: None,
+                },
+                ResultDraft {
+                    chemical: test_chemical("BP", "byproduct", "product"),
+                    is_main: false,
+                    display_order: 3,
+                    yield_percent: Some(5.0),
+                    yield_label: None,
+                    ee: None,
+                },
+            ],
+            warnings: Vec::new(),
+        }
+    }
+
+    fn carryover_bundle(document_id: &str) -> ReactionImportBundle {
+        let positions = [
+            ([80.0, 70.0, 200.0, 225.0], [140.0, 147.5]),
+            ([318.0, 83.0, 426.0, 207.0], [372.0, 145.0]),
+            ([81.0, 295.0, 207.0, 498.0], [144.0, 396.5]),
+            ([288.0, 312.0, 439.0, 472.0], [363.5, 392.0]),
+        ];
+        let text_bounds = [
+            [114.0, 246.0, 162.0, 281.0],
+            [350.0, 246.0, 398.0, 281.0],
+            [110.0, 512.0, 158.0, 547.0],
+            [346.0, 513.0, 394.0, 548.0],
+        ];
+        let annotations = [
+            "10 % yield\n66 % A\n4 % BP",
+            "16 % yield\n63 % A\n11 % BP",
+            "12 % yield\n53 % A\n6 % BP",
+            "10 % yield\n87 % A\ntrace BP",
+        ];
+        ReactionImportBundle {
+            schema: IMPORT_SCHEMA.to_string(),
+            source: SourceInfo {
+                path: format!("{document_id}.ccjs"),
+                format: "ccjs".to_string(),
+                sha256: "abc".to_string(),
+                document_id: document_id.to_string(),
+                title: document_id.to_string(),
+                page: PageInfo {
+                    width: 520.0,
+                    height: 600.0,
+                },
+            },
+            molecules: positions
+                .into_iter()
+                .enumerate()
+                .map(|(index, (bounds, center))| MoleculeDraft {
+                    object_id: format!("ligand_{}", index + 1),
+                    resource_ref: format!("mol_{}", index + 1),
+                    name: format!("ligand {}", index + 1),
+                    bounds: Some(bounds),
+                    center: Some(center),
+                    molblock2d: format!("ligand {}\nM  END", index + 1),
+                    fragment: MoleculeFragment::blank(),
+                })
+                .collect(),
+            texts: text_bounds
+                .into_iter()
+                .zip(annotations)
+                .enumerate()
+                .map(|(index, (bounds, text))| TextDraft {
+                    object_id: format!("result_{}", index + 1),
+                    bounds: Some(bounds),
+                    text: text.to_string(),
+                    payload: Value::Null,
+                })
+                .collect(),
+            arrows: Vec::new(),
+            reactions: Vec::new(),
+            tables: Vec::new(),
+            records: Vec::new(),
+            matcher: Some("matcher3".to_string()),
+            warnings: vec![ImportWarning {
+                code: "NO_REACTION_RECORDS".to_string(),
+                message: "none".to_string(),
+                object_id: None,
+                node_id: None,
+            }],
+        }
+    }
+
+    #[test]
+    fn multi_page_carryover_preserves_loading_labels_and_result_structures() {
+        let mut previous = carryover_bundle("previous");
+        previous.records = vec![test_record("no-ligand", false), test_record("ligand", true)];
+        let mut first = carryover_bundle("first");
+        apply_carryover_page(&mut first, &previous);
+        assert_eq!(first.records.len(), 4);
+        for record in &first.records {
+            let ligand = record
+                .components
+                .iter()
+                .find(|component| component.role.as_deref() == Some("ligand"))
+                .unwrap();
+            assert_eq!(ligand.equiv, Some(6.0));
+            assert_eq!(ligand.equiv_unit, "mol%");
+            assert!(!ligand
+                .chemical
+                .label
+                .as_deref()
+                .unwrap_or_default()
+                .contains("yield"));
+            assert!(record
+                .results
+                .iter()
+                .all(|result| result.chemical.molblock2d.is_some()));
+        }
+        assert_eq!(first.records[0].results[0].yield_percent, Some(10.0));
+        assert_eq!(first.records[0].results[1].yield_percent, Some(66.0));
+        assert_eq!(first.records[0].results[2].yield_percent, Some(4.0));
+
+        let mut second = carryover_bundle("second");
+        apply_carryover_page(&mut second, &first);
+        assert_eq!(second.records.len(), 4);
+        assert!(second.records.iter().all(|record| {
+            record
+                .components
+                .iter()
+                .any(|component| component.equiv == Some(6.0))
+        }));
     }
 }

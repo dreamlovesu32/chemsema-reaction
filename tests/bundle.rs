@@ -51,7 +51,7 @@ fn no_table_screening_page_is_fully_matched_in_rust() {
             {{"id":"prod","type":"molecule","visible":true,"transform":{{"translate":[90,40],"rotate":0,"scale":[1,1]}},"payload":{{"resourceRef":"mol","bbox":[0,0,20,20]}}}},
             {{"id":"l1","type":"molecule","visible":true,"transform":{{"translate":[15,110],"rotate":0,"scale":[1,1]}},"payload":{{"resourceRef":"mol","bbox":[0,0,20,20]}}}},
             {{"id":"l2","type":"molecule","visible":true,"transform":{{"translate":[55,110],"rotate":0,"scale":[1,1]}},"payload":{{"resourceRef":"mol","bbox":[0,0,20,20]}}}},
-            {{"id":"cond","type":"text","visible":true,"transform":{{"translate":[40,5],"rotate":0,"scale":[1,1]}},"payload":{{"bbox":[0,0,80,20],"text":"Ligand (12 mol%), K2CO3 (2 equiv), N2, 50oC"}}}},
+            {{"id":"cond","type":"text","visible":true,"transform":{{"translate":[40,5],"rotate":0,"scale":[1,1]}},"payload":{{"bbox":[0,0,80,20],"text":"Cu(CH3CN)4PF6 (5 mol%), Ligand (12 mol%), K2CO3 (2 equiv), N2, 50oC"}}}},
             {{"id":"l1_label","type":"text","visible":true,"transform":{{"translate":[10,135],"rotate":0,"scale":[1,1]}},"payload":{{"bbox":[0,0,30,30],"text":"L1\n10 % yield\n0% ee"}}}},
             {{"id":"l2_label","type":"text","visible":true,"transform":{{"translate":[50,135],"rotate":0,"scale":[1,1]}},"payload":{{"bbox":[0,0,30,30],"text":"L2\nNO reaction"}}}},
             {{"id":"arrow","type":"line","visible":true,"transform":{{"translate":[0,0],"rotate":0,"scale":[1,1]}},"payload":{{"points":[[40,50],[80,50]],"head":"end","tail":"none"}}}}
@@ -73,6 +73,7 @@ fn no_table_screening_page_is_fully_matched_in_rust() {
     assert_eq!(bundle.records[0].atmosphere, "N2");
     assert_eq!(bundle.records[0].results[0].yield_percent, Some(10.0));
     assert_eq!(bundle.records[0].results[0].ee, Some(0.0));
+    assert!(bundle.records[0].results[0].chemical.molblock2d.is_some());
     assert_eq!(
         bundle.records[1].results[0].yield_label.as_deref(),
         Some("n.d.")
@@ -85,4 +86,16 @@ fn no_table_screening_page_is_fully_matched_in_rust() {
             .count(),
         1
     );
+    let ligand = bundle.records[0]
+        .components
+        .iter()
+        .find(|component| component.role.as_deref() == Some("ligand"))
+        .unwrap();
+    assert_eq!(ligand.equiv, Some(12.0));
+    assert_eq!(ligand.equiv_unit, "mol%");
+    assert_eq!(ligand.chemical.label.as_deref(), Some("L1"));
+    assert!(bundle.records[0]
+        .components
+        .iter()
+        .any(|component| { component.chemical.label.as_deref() == Some("Cu(CH3CN)4PF6") }));
 }
