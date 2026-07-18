@@ -1,23 +1,25 @@
 [package]
-name = "chemrecords-importer"
+name = "chemcore-reaction"
 version = "0.1.0"
 edition = "2021"
-description = "Rust reaction import boundary for ChemRecords"
+description = "ChemCore reaction document parser and CLI plugin"
 license = "MIT"
 
 [[bin]]
-name = "chemrecords-import"
+name = "chemcore-reaction"
 path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
-chemcore-engine = { path = "/mnt/d/Projects/chemcore/crates/chemcore-engine" }
+chemcore-engine = { path = "../chemcore/crates/chemcore-engine" }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 cfb = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+regex = "1"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 tempfile = "3"

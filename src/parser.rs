@@ -1,10 +1,12 @@
+use crate::matcher::{analyze_bundle, apply_carryover_page};
 use crate::model::{
     ArrowDraft, ImportWarning, MoleculeDraft, PageInfo, ReactionDraft, ReactionImportBatch,
     ReactionImportBundle, SourceInfo, TextDraft, IMPORT_BATCH_SCHEMA, IMPORT_SCHEMA,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use chemcore_engine::{
-    document_to_sdf, parse_cdx_document, parse_document_json, ChemcoreDocument, SceneObject,
+    document_to_sdf, parse_cdx_document, parse_cdxml_document, parse_document_json,
+    ChemcoreDocument, SceneObject,
 };
 use serde_json::{to_value, Value};
 use sha2::{Digest, Sha256};
@@ -23,7 +25,7 @@ pub fn parse_batch_path(path: &Path) -> Result<ReactionImportBatch> {
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     let mut batch_warnings = Vec::new();
-    let pages = if extension == "pptx" {
+    let mut pages = if extension == "pptx" {
         let embedded = extract_pptx_cdx(&bytes)?;
         if embedded.is_empty() {
             batch_warnings.push(ImportWarning {
@@ -51,6 +53,10 @@ pub fn parse_batch_path(path: &Path) -> Result<ReactionImportBatch> {
     } else {
         vec![parse_path(path)?]
     };
+    for index in 1..pages.len() {
+        let previous = pages[index - 1].clone();
+        apply_carryover_page(&mut pages[index], &previous);
+    }
     Ok(ReactionImportBatch {
         schema: IMPORT_BATCH_SCHEMA.to_string(),
         source_path: path.display().to_string(),
@@ -75,6 +81,10 @@ pub fn parse_path(path: &Path) -> Result<ReactionImportBundle> {
         "ccjs" => {
             let text = std::str::from_utf8(&bytes).context("CCJS input is not valid UTF-8")?;
             parse_document_json(text).map_err(|error| anyhow!(error))?
+        }
+        "cdxml" => {
+            let text = std::str::from_utf8(&bytes).context("CDXML input is not valid UTF-8")?;
+            parse_cdxml_document(text, title).map_err(|error| anyhow!(error))?
         }
         _ => unreachable!(),
     };
@@ -194,7 +204,7 @@ pub fn build_bundle(
     }
 
     let reactions = infer_reactions(&molecules, &texts, &arrows);
-    Ok(ReactionImportBundle {
+    let mut bundle = ReactionImportBundle {
         schema: IMPORT_SCHEMA.to_string(),
         source: SourceInfo {
             path: source_path,
@@ -211,8 +221,13 @@ pub fn build_bundle(
         texts,
         arrows,
         reactions,
+        tables: Vec::new(),
+        records: Vec::new(),
+        matcher: None,
         warnings,
-    })
+    };
+    analyze_bundle(&mut bundle);
+    Ok(bundle)
 }
 
 fn input_format(path: &Path) -> Result<&'static str> {
@@ -223,7 +238,8 @@ fn input_format(path: &Path) -> Result<&'static str> {
     {
         Some(extension) if extension == "cdx" => Ok("cdx"),
         Some(extension) if extension == "ccjs" || extension == "json" => Ok("ccjs"),
-        _ => bail!("unsupported input format; expected .pptx, .cdx, or .ccjs"),
+        Some(extension) if extension == "cdxml" => Ok("cdxml"),
+        _ => bail!("unsupported input format; expected .pptx, .cdx, .cdxml, or .ccjs"),
     }
 }
 
@@ -348,19 +364,33 @@ fn infer_reactions(
                 let Some(point) = molecule.center else {
                     continue;
                 };
+                let molecule_bounds = molecule.bounds.unwrap_or([
+                    point[0] - 5.0,
+                    point[1] - 5.0,
+                    point[0] + 5.0,
+                    point[1] + 5.0,
+                ]);
                 if vertical {
-                    if point[1] < bounds[1] {
+                    let aligned = molecule_bounds[0] <= center[0] + 5.0
+                        && molecule_bounds[2] >= center[0] - 5.0;
+                    if aligned && point[1] < bounds[1] {
                         reactants.push(molecule.object_id.clone());
-                    } else if point[1] > bounds[3] {
+                    } else if aligned && point[1] > bounds[3] {
                         products.push(molecule.object_id.clone());
                     } else {
                         reagents.push(molecule.object_id.clone());
                     }
-                } else if point[0] < bounds[0] {
+                } else if molecule_bounds[1] <= center[1] + 5.0
+                    && molecule_bounds[3] >= center[1] - 5.0
+                    && point[0] < bounds[0]
+                {
                     reactants.push(molecule.object_id.clone());
-                } else if point[0] > bounds[2] {
+                } else if molecule_bounds[1] <= center[1] + 5.0
+                    && molecule_bounds[3] >= center[1] - 5.0
+                    && point[0] > bounds[2]
+                {
                     products.push(molecule.object_id.clone());
-                } else if (point[1] - center[1]).abs() <= span {
+                } else {
                     reagents.push(molecule.object_id.clone());
                 }
             }

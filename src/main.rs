@@ -1,12 +1,12 @@
 use anyhow::{Context, Result};
-use chemrecords_importer::parse_batch_path;
+use chemcore_reaction::parse_batch_path;
 use clap::{Parser, Subcommand};
 use std::fs;
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
-#[command(name = "chemrecords-import")]
-#[command(about = "Parse ChemCore documents into a ChemRecords import bundle")]
+#[command(name = "chemcore-reaction")]
+#[command(about = "Parse chemical documents into ChemCore reaction bundles")]
 struct Cli {
     #[command(subcommand)]
     command: Command,

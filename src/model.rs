@@ -2,8 +2,9 @@ use chemcore_engine::MoleculeFragment;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const IMPORT_SCHEMA: &str = "chemrecords.reaction-import.v1";
-pub const IMPORT_BATCH_SCHEMA: &str = "chemrecords.reaction-import-batch.v1";
+pub const IMPORT_SCHEMA: &str = "chemcore.reaction-document.v1";
+pub const IMPORT_BATCH_SCHEMA: &str = "chemcore.reaction-batch.v1";
+pub const RECORD_SCHEMA: &str = "chemcore.reaction-record.v1";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +26,90 @@ pub struct ReactionImportBundle {
     pub texts: Vec<TextDraft>,
     pub arrows: Vec<ArrowDraft>,
     pub reactions: Vec<ReactionDraft>,
+    pub tables: Vec<TableDraft>,
+    pub records: Vec<ReactionRecordDraft>,
+    pub matcher: Option<String>,
+    pub warnings: Vec<ImportWarning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableDraft {
+    pub cells: Vec<Vec<String>>,
+    pub bounds: [f64; 4],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChemicalRefDraft {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub object_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub abbr: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub molblock2d: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentDraft {
+    pub chemical: ChemicalRefDraft,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub equiv: Option<f64>,
+    pub equiv_unit: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    pub is_main: bool,
+    pub display_order: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResultDraft {
+    pub chemical: ChemicalRefDraft,
+    pub is_main: bool,
+    pub display_order: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub yield_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub yield_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ee: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionRecordDraft {
+    pub schema: String,
+    pub id: String,
+    pub matcher: String,
+    pub source_document_id: String,
+    pub source_record_index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature_label: Option<String>,
+    pub atmosphere: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light_wavelength_nm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reaction_time: Option<String>,
+    pub components: Vec<ComponentDraft>,
+    pub results: Vec<ResultDraft>,
     pub warnings: Vec<ImportWarning>,
 }
 
