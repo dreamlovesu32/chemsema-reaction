@@ -127,8 +127,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
 
 [[package]]
-name = "chemcore-engine"
-version = "1.0.0-beta.8"
+name = "chemsema-engine"
+version = "1.0.0-beta.1"
 dependencies = [
  "quick-xml",
  "serde",
@@ -136,12 +136,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "chemcore-reaction"
+name = "chemsema-reaction"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "cfb",
- "chemcore-engine",
+ "chemsema-engine",
  "clap",
  "regex",
  "serde",

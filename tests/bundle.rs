@@ -1,11 +1,11 @@
-use chemcore_engine::parse_document_json;
-use chemcore_reaction::{build_bundle, IMPORT_SCHEMA};
+use chemsema_engine::parse_document_json;
+use chemsema_reaction::{build_bundle, IMPORT_SCHEMA};
 
 #[test]
 fn ccjs_builds_versioned_bundle_with_direct_molecule_and_text_data() {
     let document = parse_document_json(
         r##"{
-          "format":{"name":"chemcore","version":"0.1","unit":"pt"},
+          "format":{"name":"chemsema","version":"0.1","unit":"pt"},
           "document":{"id":"doc_test","title":"test","page":{"width":300,"height":200,"background":"#fff"}},
           "style":{},
           "objects":[
@@ -15,7 +15,7 @@ fn ccjs_builds_versioned_bundle_with_direct_molecule_and_text_data() {
             {"id":"obj_arrow","type":"line","visible":true,"transform":{"translate":[0,0],"rotate":0,"scale":[1,1]},"payload":{"points":[[100,30],[200,30]],"head":"end","tail":"none"}},
             {"id":"obj_rule","type":"line","visible":true,"transform":{"translate":[0,0],"rotate":0,"scale":[1,1]},"meta":{"import":{"cdxml":{"kind":"arrow"}}},"payload":{"points":[[10,150],[290,150]],"head":"none","tail":"none"}}
           ],
-          "resources":{"mol":{"type":"molecule_fragment2d","encoding":"chemcore.molecule.fragment2d","data":{"schema":"chemcore.molecule.fragment2d","bbox":[0,0,54,20],"nodes":[{"id":"n1","element":"C","atomicNumber":6,"position":[0,10],"charge":0,"numHydrogens":3},{"id":"n2","element":"O","atomicNumber":8,"position":[54,10],"charge":0,"numHydrogens":1}],"bonds":[{"id":"b1","begin":"n1","end":"n2","order":1,"strokeWidth":0.6,"lineStyles":{},"lineWeights":{}}]}}}
+          "resources":{"mol":{"type":"molecule_fragment2d","encoding":"chemsema.molecule.fragment2d","data":{"schema":"chemsema.molecule.fragment2d","bbox":[0,0,54,20],"nodes":[{"id":"n1","element":"C","atomicNumber":6,"position":[0,10],"charge":0,"numHydrogens":3},{"id":"n2","element":"O","atomicNumber":8,"position":[54,10],"charge":0,"numHydrogens":1}],"bonds":[{"id":"b1","begin":"n1","end":"n2","order":1,"strokeWidth":0.6,"lineStyles":{},"lineWeights":{}}]}}}
         }"##,
     )
     .unwrap();
@@ -40,10 +40,10 @@ fn ccjs_builds_versioned_bundle_with_direct_molecule_and_text_data() {
 
 #[test]
 fn no_table_screening_page_is_fully_matched_in_rust() {
-    let molecule = r#"{"type":"molecule_fragment2d","encoding":"chemcore.molecule.fragment2d","data":{"schema":"chemcore.molecule.fragment2d","bbox":[0,0,20,20],"nodes":[{"id":"n1","element":"C","atomicNumber":6,"position":[0,10],"charge":0,"numHydrogens":3},{"id":"n2","element":"O","atomicNumber":8,"position":[20,10],"charge":0,"numHydrogens":1}],"bonds":[{"id":"b1","begin":"n1","end":"n2","order":1,"strokeWidth":0.6,"lineStyles":{},"lineWeights":{}}]}}"#;
+    let molecule = r#"{"type":"molecule_fragment2d","encoding":"chemsema.molecule.fragment2d","data":{"schema":"chemsema.molecule.fragment2d","bbox":[0,0,20,20],"nodes":[{"id":"n1","element":"C","atomicNumber":6,"position":[0,10],"charge":0,"numHydrogens":3},{"id":"n2","element":"O","atomicNumber":8,"position":[20,10],"charge":0,"numHydrogens":1}],"bonds":[{"id":"b1","begin":"n1","end":"n2","order":1,"strokeWidth":0.6,"lineStyles":{},"lineWeights":{}}]}}"#;
     let json = format!(
         r##"{{
-          "format":{{"name":"chemcore","version":"0.1","unit":"pt"}},
+          "format":{{"name":"chemsema","version":"0.1","unit":"pt"}},
           "document":{{"id":"doc_screen","title":"screen","page":{{"width":200,"height":200,"background":"#fff"}}}},
           "style":{{}},
           "objects":[

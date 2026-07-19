@@ -4,9 +4,9 @@ use crate::model::{
     ReactionImportBundle, SourceInfo, TextDraft, IMPORT_BATCH_SCHEMA, IMPORT_SCHEMA,
 };
 use anyhow::{anyhow, bail, Context, Result};
-use chemcore_engine::{
+use chemsema_engine::{
     document_to_sdf, parse_cdx_document, parse_cdxml_document, parse_document_json,
-    ChemcoreDocument, SceneObject,
+    ChemSemaDocument, SceneObject,
 };
 use serde_json::{to_value, Value};
 use sha2::{Digest, Sha256};
@@ -110,7 +110,7 @@ pub fn parse_path(path: &Path) -> Result<ReactionImportBundle> {
 }
 
 pub fn build_bundle(
-    document: &ChemcoreDocument,
+    document: &ChemSemaDocument,
     source_path: String,
     source_format: String,
     sha256: String,
@@ -159,7 +159,7 @@ pub fn build_bundle(
                             warnings.push(ImportWarning {
                                 code: "UNRESOLVED_MOLECULE_LABEL".to_string(),
                                 message: format!(
-                                    "Molecule label '{}' was not expanded by ChemCore.",
+                                    "Molecule label '{}' was not expanded by ChemSema.",
                                     node.label
                                         .as_ref()
                                         .map(|label| label.text.as_str())
@@ -435,7 +435,7 @@ fn infer_reactions(
         .collect()
 }
 
-fn molecule_molblock(document: &ChemcoreDocument, object: &SceneObject) -> Result<String> {
+fn molecule_molblock(document: &ChemSemaDocument, object: &SceneObject) -> Result<String> {
     let mut isolated = document.clone();
     let mut isolated_object = object.clone();
     isolated_object.children.clear();
@@ -444,7 +444,7 @@ fn molecule_molblock(document: &ChemcoreDocument, object: &SceneObject) -> Resul
     let end = sdf
         .find("\nM  END")
         .map(|index| index + "\nM  END".len())
-        .context("ChemCore SDF output did not contain M  END")?;
+        .context("ChemSema SDF output did not contain M  END")?;
     Ok(sdf[..end].to_string())
 }
 

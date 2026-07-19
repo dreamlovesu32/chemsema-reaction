@@ -1,10 +1,10 @@
-use chemcore_engine::MoleculeFragment;
+use chemsema_engine::MoleculeFragment;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const IMPORT_SCHEMA: &str = "chemcore.reaction-document.v1";
-pub const IMPORT_BATCH_SCHEMA: &str = "chemcore.reaction-batch.v1";
-pub const RECORD_SCHEMA: &str = "chemcore.reaction-record.v1";
+pub const IMPORT_SCHEMA: &str = "chemsema.reaction-document.v1";
+pub const IMPORT_BATCH_SCHEMA: &str = "chemsema.reaction-batch.v1";
+pub const RECORD_SCHEMA: &str = "chemsema.reaction-record.v1";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

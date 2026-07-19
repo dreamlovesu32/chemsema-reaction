@@ -1086,7 +1086,7 @@ mod tests {
     use crate::model::{
         ImportWarning, PageInfo, ReactionImportBundle, SourceInfo, TextDraft, IMPORT_SCHEMA,
     };
-    use chemcore_engine::MoleculeFragment;
+    use chemsema_engine::MoleculeFragment;
     use serde_json::Value;
 
     #[test]
@@ -1101,7 +1101,7 @@ mod tests {
             label: Some(label.to_string()),
             role: Some(role.to_string()),
             molblock2d: Some(format!(
-                "{label}\n  ChemCore\n\n  0  0  0  0  0  0            999 V2000\nM  END"
+                "{label}\n  ChemSema\n\n  0  0  0  0  0  0            999 V2000\nM  END"
             )),
             ..ChemicalRefDraft::default()
         }

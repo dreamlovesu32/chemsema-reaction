@@ -1,17 +1,17 @@
 [package]
-name = "chemcore-reaction"
+name = "chemsema-reaction"
 version = "0.1.0"
 edition = "2021"
-description = "ChemCore reaction document parser and CLI plugin"
+description = "ChemSema reaction document parser and CLI plugin"
 license = "MIT"
 
 [[bin]]
-name = "chemcore-reaction"
+name = "chemsema-reaction"
 path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
-chemcore-engine = { path = "../chemcore/crates/chemcore-engine" }
+chemsema-engine = { path = "../chemsema/crates/chemsema-engine" }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

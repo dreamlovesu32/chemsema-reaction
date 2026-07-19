@@ -1,18 +1,18 @@
 {
-  "schema": "chemcore.plugin.v1",
-  "id": "chemcore-reaction",
-  "name": "ChemCore Reaction",
+  "schema": "chemsema.plugin.v1",
+  "id": "chemsema-reaction",
+  "name": "ChemSema Reaction",
   "version": "0.1.0",
   "description": "Import PPTX, CDX, CDXML, and CCJS documents into structured reaction records.",
   "entrypoints": {
-    "cli": "bin/chemcore-reaction"
+    "cli": "bin/chemsema-reaction"
   },
   "protocols": [
-    "chemcore.reaction-batch.v1",
-    "chemcore.reaction-document.v1",
-    "chemcore.reaction-record.v1"
+    "chemsema.reaction-batch.v1",
+    "chemsema.reaction-document.v1",
+    "chemsema.reaction-record.v1"
   ],
   "requires": {
-    "chemcoreCli": ">=1.0.0-beta.8"
+    "chemsemaCli": ">=1.0.0-beta.8"
   }
 }

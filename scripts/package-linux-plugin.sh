@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-binary="$root_dir/target/release/chemcore-reaction"
+binary="$root_dir/target/release/chemsema-reaction"
 out_dir="$root_dir/dist"
 version="0.1.0"
 
@@ -20,13 +20,13 @@ while (($#)); do
 done
 
 [[ -x "$binary" ]] || { echo "Plugin binary not found: $binary" >&2; exit 1; }
-package_name="chemcore-reaction-${version}-linux-x86_64"
+package_name="chemsema-reaction-${version}-linux-x86_64"
 temporary="$(mktemp -d)"
 trap 'rm -rf "$temporary"' EXIT
 stage="$temporary/$package_name"
 mkdir -p "$stage/bin" "$out_dir"
 
-install -m755 "$binary" "$stage/bin/chemcore-reaction"
+install -m755 "$binary" "$stage/bin/chemsema-reaction"
 install -m755 "$root_dir/packaging/linux-plugin/install.sh" "$stage/install.sh"
 install -m755 "$root_dir/packaging/linux-plugin/uninstall.sh" "$stage/uninstall.sh"
 install -m644 "$root_dir/plugin.json" "$stage/plugin.json"
